@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Damas Online Seguro</title>
+    <style>
+        :root {
+            --board-dark: #769656;
+            --board-light: #eeeed2;
+            --piece-white: #f0f0f0;
+            --piece-black: #222222;
+            --selected-color: rgba(247, 247, 105, 0.6);
+            --hint-color: rgba(0, 0, 0, 0.2);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #312e2b;
+            color: #fff;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            padding: 10px;
+        }
+
+        h1 {
+            margin-bottom: 5px;
+            font-size: 1.8rem;
+            text-align: center;
+        }
+
+        #status {
+            margin-bottom: 15px;
+            font-size: 1.1rem;
+            background: rgba(0,0,0,0.4);
+            padding: 8px 16px;
+            border-radius: 20px;
+            text-align: center;
+            font-weight: bold;
+            transition: background 0.3s ease;
+        }
+
+        .board-container {
+            width: 100%;
+            max-width: 450px;
+            aspect-ratio: 1 / 1;
+            background-color: var(--board-dark);
+            border-radius: 4px;
+            overflow: hidden;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.5);
+        }
+
+        #board {
+            display: grid;
+            grid-template-columns: repeat(8, 1fr);
+            grid-template-rows: repeat(8, 1fr);
+            width: 100%;
+            height: 100%;
+        }
+
+        .cell {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            position: relative;
+            cursor: pointer;
+            user-select: none;
+        }
+
+        .light { background-color: var(--board-light); }
+        .dark { background-color: var(--board-dark); }
+        .cell.selected { background-color: var(--selected-color); }
+        
+        .piece {
+            width: 80%;
+            height: 80%;
+            border-radius: 50%;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .white-piece {
+            background: radial-gradient(circle at 30% 30%, #ffffff, #cccccc);
+            border: 2px solid #999;
+        }
+
+        .black-piece {
+            background: radial-gradient(circle at 30% 30%, #444444, #111111);
+            border: 2px solid #000;
+        }
+
+        .piece.king::after {
+            content: '👑';
+            font-size: 1.2rem;
+            color: #ffd700;
+            text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+        }
+
+        .hint::before {
+            content: '';
+            width: 30%;
+            height: 30%;
+            background-color: var(--hint-color);
+            border-radius: 50%;
+            position: absolute;
+            z-index: 2;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>Damas Online</h1>
+    <div id="status">Conectando ao Firebase protegido...</div>
+
+    <div class="board-container">
+        <div id="board"></div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-app.js";
+        import { getDatabase, ref, set, onValue, update } from "https://www.gstatic.com/firebasejs/10.8.0/firebase-database.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCnkKZlLfY50ebRWE4S88LaKMAip3P56PQ",
+            authDomain: "damas-571a1.firebaseapp.com",
+            databaseURL: "https://damas-571a1-default-rtdb.firebaseio.com",
+            projectId: "damas-571a1",
+            storageBucket: "damas-571a1.firebasestorage.app",
+            messagingSenderId: "521498216802",
+            appId: "1:521498216802:web:e59078f4d77cd5328f043b"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getDatabase(app);
+
+        // Gera ou recupera uma identificação fixa para esta aba do navegador (evita perder a cor no F5)
+        if (!sessionStorage.getItem('game_player_id')) {
+            sessionStorage.setItem('game_player_id', Math.random().toString(36).substring(2, 9));
+        }
+        const playerId = sessionStorage.getItem('game_player_id');
+        
+        // Caminho da sala mapeado conforme sua regra ("partidas/$sala_id")
+        const gameRoomRef = ref(db, 'partidas/sala_demo');
+
+        let boardState = [];
+        let turn = 'W'; 
+        let myColor = null; 
+        let selectedPiece = null;
+        let validMoves = [];
+        let p1Id = null;
+        let p2Id = null;
+
+        function generateInitialBoard() {
+            let state = Array(8).fill(null).map(() => Array(8).fill(null));
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    if ((r + c) % 2 !== 0) {
+                        if (r < 3) state[r][c] = 'B';
+                        if (r > 4) state[r][c] = 'W';
+                    }
+                }
+            }
+            return state;
+        }
+
+        // Monitoramento em tempo real adaptado às regras antifraude
+        onValue(gameRoomRef, (snapshot) => {
+            const data = snapshot.val();
+            
+            if (!data) {
+                // Criador da sala vira Player 1 (Brancas)
+                myColor = 'W';
+                set(gameRoomRef, {
+                    board: generateInitialBoard(),
+                    turn: 'W',
+                    player1: playerId,
+                    player2: "" // String vazia aceita pela validação inicial
+                });
+                return;
+            }
+
+            p1Id = data.player1;
+            p2Id = data.player2;
+
+            // Define e trava os papéis com base nas chaves do banco de dados
+            if (p1Id === playerId) {
+                myColor = 'W';
+            } else if (p2Id === playerId) {
+                myColor = 'B';
+            } else if (!p2Id || p2Id === "") {
+                // Entra como Player 2 (Pretas) respeitando a imutabilidade do Player 1
+                myColor = 'B';
+                update(gameRoomRef, { player2: playerId });
+                return;
+            } else {
+                myColor = 'SPECTATOR';
+                statusElement.innerText = "Modo Espectador (Sala Cheia)";
+                statusElement.style.background = "#777";
+            }
+
+            boardState = data.board;
+            turn = data.turn;
+            
+            renderBoard();
+            checkGameOverLocal();
+        });
+
+        function renderBoard() {
+            boardElement.innerHTML = '';
+            for (let r = 0; r < 8; r++) {
+                for (let c = 0; c < 8; c++) {
+                    const cell = document.createElement('div');
+                    cell.classList.add('cell', (r + c) % 2 === 0 ? 'light' : 'dark');
+                    
+                    if (selectedPiece && selectedPiece.row === r && selectedPiece.col === c) {
+                        cell.classList.add('selected');
+                    }
+
+                    const isHint = validMoves.some(m => m.toRow === r && m.toCol === c);
+                    if (isHint) cell.classList.add('hint');
+
+                    const pieceType = boardState[r][c];
+                    if (pieceType) {
+                        const piece = document.createElement('div');
+                        piece.classList.add('piece');
+                        if (pieceType.startsWith('W')) piece.classList.add('white-piece');
+                        if (pieceType.startsWith('B')) piece.classList.add('black-piece');
+                        if (pieceType.endsWith('K')) piece.classList.add('king');
+                        cell.appendChild(piece);
+                    }
+
+                    cell.addEventListener('click', () => handleCellClick(r, c));
+                    boardElement.appendChild(cell);
+                }
+            }
+
+            if (myColor === 'SPECTATOR') return;
+
+            // Interface amigável informando o estado real do jogo
+            if (turn === myColor) {
+                statusElement.innerText = `Seu Turno (${myColor === 'W' ? 'Brancas' : 'Pretas'})`;
+                statusElement.style.background = "#4e9a06";
+            } else {
+                statusElement.innerText = `Aguardando jogada do oponente...`;
+                statusElement.style.background = "rgba(0,0,0,0.4)";
+            }
+        }
+
+        function handleCellClick(row, col) {
+            if (turn !== myColor) return;
+
+            const piece = boardState[row][col];
+            const move = validMoves.find(m => m.toRow === row && m.toCol === col);
+
+            if (move) {
+                executeOnlineMove(move);
+                return;
+            }
+
+            if (piece && piece.startsWith(turn)) {
+                selectedPiece = { row, col };
+                validMoves = calculateMoves(row, col);
+                renderBoard();
+            } else {
+                selectedPiece = null;
+                validMoves = [];
+                renderBoard();
+            }
+        }
+
+        function calculateMoves(row, col) {
+            const piece = boardState[row][col];
+            if (!piece) return [];
+            const moves = [];
+            const isKing = piece.endsWith('K');
+            let directions = [];
+            
+            if (piece.startsWith('W') || isKing) directions.push({r: -1, c: -1}, {r: -1, c: 1});
+            if (piece.startsWith('B') || isKing) directions.push({r: 1, c: -1}, {r: 1, c: 1});
+
+            directions.forEach(dir => {
+                const nextR = row + dir.r;
+                const nextC = col + dir.c;
+                if (nextR >= 0 && nextR < 8 && nextC >= 0 && nextC < 8 && !boardState[nextR][nextC]) {
+                    moves.push({ fromRow: row, fromCol: col, toRow: nextR, toCol: nextC, isCapture: false });
+                }
+
+                const targetR = row + dir.r;
+                const targetC = col + dir.c;
+                const jumpR = row + (dir.r * 2);
+                const jumpC = col + (dir.c * 2);
+
+                if (jumpR >= 0 && jumpR < 8 && jumpC >= 0 && jumpC < 8 && boardState[targetR][targetC] && !boardState[jumpR][jumpC]) {
+                    const enemyPiece = boardState[targetR][targetC];
+                    if (!enemyPiece.startsWith(turn)) {
+                        moves.push({
+                            fromRow: row, fromCol: col, toRow: jumpR, toCol: jumpC,
+                            isCapture: true, capturedRow: targetR, capturedCol: targetC
+                        });
+                    }
+                }
+            });
+            return moves;
+        }
+
+        function executeOnlineMove(move) {
+            let piece = boardState[move.fromRow][move.fromCol];
+
+            if (turn === 'W' && move.toRow === 0) piece = 'WK';
+            if (turn === 'B' && move.toRow === 7) piece = 'BK';
+
+            boardState[move.toRow][move.toCol] = piece;
+            boardState[move.fromRow][move.fromCol] = null;
+
+            if (move.isCapture) {
+                boardState[move.capturedRow][move.capturedCol] = null;
+            }
+
+            const nextTurn = turn === 'W' ? 'B' : 'W';
+            selectedPiece = null;
+            validMoves = [];
+
+            // Envia o pacote estruturado idêntico ao exigido pela regra .validate
+            update(gameRoomRef, {
+                board: boardState,
+                turn: nextTurn,
+                player1: p1Id,
+                player2: p2Id
+            }).catch(err => {
+                console.error("Movimento bloqueado pelas regras antifraude:", err);
+            });
+        }
+
+        function checkGameOverLocal() {
+            if (!boardState || boardState.length === 0) return;
+            let whiteCount = 0;
+            let blackCount = 0;
+
+            for(let r=0; r<8; r++) {
+                for(let c=0; c<8; c++) {
+                    if(boardState[r][c]?.startsWith('W')) whiteCount++;
+                    if(boardState[r][c]?.startsWith('B')) blackCount++;
+                }
+            }
+
+            if (whiteCount === 0 && blackCount > 0) {
+                alert("Fim de jogo! As Pretas venceram!");
+                resetGameRoom();
+            } else if (blackCount === 0 && whiteCount > 0) {
+                alert("Fim de jogo! As Brancas venceram!");
+                resetGameRoom();
+            }
+        }
+
+        function resetGameRoom() {
+            // Remove a partida de forma limpa para reiniciar
+            set(gameRoomRef, null);
+        }
+    </script>
+</body>
+</html>
